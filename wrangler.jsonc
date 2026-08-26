@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "find-my-family",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-08-26",
+
+  // nodejs_compat is required by the adapter, and separately by /api/push:
+  // web-push needs node crypto and cannot run on the bare Workers runtime.
+  "compatibility_flags": ["nodejs_compat"],
+
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+
+  "observability": {
+    "enabled": true
+  }
+
+  // Secrets are NOT set here — this file is committed. See README:
+  //   npx wrangler secret put PUSH_WEBHOOK_SECRET
+  //   npx wrangler secret put VAPID_PRIVATE_KEY
+  //
+  // NEXT_PUBLIC_* values are inlined at build time by Next, so they must be
+  // present in .env.local when `npm run cf:build` runs. Setting them as
+  // Worker vars afterwards has no effect on an already-built bundle.
+}

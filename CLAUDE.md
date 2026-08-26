@@ -171,6 +171,23 @@ that is a policy change, not a rewrite.
 Geolocation needs a secure context: `localhost` works, but testing from another device on the LAN
 over plain HTTP will not prompt for permission.
 
+### Deploying (Cloudflare Workers)
+
+`@opennextjs/cloudflare` + `wrangler`, configured in `wrangler.jsonc` and `open-next.config.ts`.
+`nodejs_compat` is mandatory: `/api/push` imports `web-push`, which needs node crypto. Verified to
+load on workerd locally; the actual `sendNotification` path has not been exercised on Workers.
+
+    npm run cf:build     # next build, then bundle the worker
+    npm run cf:preview   # real workerd locally, no Cloudflare account needed
+    npm run cf:deploy
+
+`NEXT_PUBLIC_*` is inlined at build time, so those must be in the env file *before* `cf:build`;
+setting them as Worker vars later does nothing. Server secrets go through `wrangler secret put` and
+must never land in `wrangler.jsonc`, which is committed.
+
+This repo has a local `.env` (not `.env.local`) holding the real Supabase values — `next dev` and
+`wrangler dev` both load it. It is gitignored and has never been committed; keep it that way.
+
 ### Optional: Web Push
 
 Skip all of this and the Activity feed still works.

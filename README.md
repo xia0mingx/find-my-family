@@ -110,6 +110,36 @@ trust.
 could only fire while some tab was open, which is exactly when the in-app feed already works. Going
 through the database is what reaches a member whose tab is closed.
 
+## Deploying to Cloudflare Workers
+
+Runs on Workers via [`@opennextjs/cloudflare`](https://github.com/opennextjs/opennextjs-cloudflare).
+`nodejs_compat` is required — `/api/push` uses `web-push`, which needs node crypto.
+
+```bash
+npx wrangler login          # once
+npm run cf:build           # builds Next, then bundles the worker
+npm run cf:preview         # optional: run the real workerd locally
+npm run cf:deploy
+```
+
+> [!IMPORTANT]
+> `NEXT_PUBLIC_*` values are **inlined at build time**. They must be in `.env.local` (or `.env`)
+> when `cf:build` runs — setting them as Worker vars afterwards does nothing to an already-built
+> bundle. Server-only secrets are the opposite: set those with `wrangler secret put` and never in
+> `wrangler.jsonc`, which is committed.
+
+```bash
+npx wrangler secret put PUSH_WEBHOOK_SECRET
+npx wrangler secret put VAPID_PRIVATE_KEY
+npx wrangler secret put VAPID_PUBLIC_KEY
+npx wrangler secret put VAPID_SUBJECT
+npx wrangler secret list          # confirm nothing unexpected got uploaded
+```
+
+Deploying makes the [access model](#access-model) matter a great deal more than it does on
+`localhost`. A public URL plus `USING (true)` policies means anyone who finds the site can read
+every circle in the project. Put a real Supabase project behind this only once you've added auth.
+
 ## How it works
 
 Three moving parts:
