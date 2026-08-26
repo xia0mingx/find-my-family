@@ -117,16 +117,31 @@ Runs on Workers via [`@opennextjs/cloudflare`](https://github.com/opennextjs/ope
 
 ```bash
 npx wrangler login          # once
-npm run cf:build           # builds Next, then bundles the worker
 npm run cf:preview         # optional: run the real workerd locally
-npm run cf:deploy
+npm run cf:deploy          # builds, then deploys
 ```
 
 > [!IMPORTANT]
-> `NEXT_PUBLIC_*` values are **inlined at build time**. They must be in `.env.local` (or `.env`)
-> when `cf:build` runs — setting them as Worker vars afterwards does nothing to an already-built
-> bundle. Server-only secrets are the opposite: set those with `wrangler secret put` and never in
-> `wrangler.jsonc`, which is committed.
+> **Changing a `NEXT_PUBLIC_*` value requires deleting `.next` first.**
+>
+> ```bash
+> rm -rf .next .open-next && npm run cf:deploy
+> ```
+>
+> These values are inlined into client JavaScript at build time, and the Turbopack cache does **not**
+> treat an env change as a reason to rebuild an already-built chunk. Skip the delete and the new
+> value silently doesn't ship: the build reuses the old chunk, and Wrangler correctly reports "no
+> updated asset files to upload" because the build genuinely produced none. The deploy succeeds and
+> the site keeps the previous value. This bit us with a Supabase key — see below.
+
+> [!CAUTION]
+> Anything named `NEXT_PUBLIC_*` is compiled into publicly served JavaScript. Only ever put values
+> there that are safe to publish — a Supabase **anon/publishable** key is designed for this; a
+> `service_role` key or an `sbp_` personal access token is not. Gitignoring `.env` protects the file,
+> not the value: the prefix is what decides whether it gets published.
+
+Server-only secrets are the opposite — set those with `wrangler secret put` and never in
+`wrangler.jsonc`, which is committed.
 
 ```bash
 npx wrangler secret put PUSH_WEBHOOK_SECRET
@@ -202,10 +217,13 @@ queries are shaped so that's a policy change rather than a rewrite.
 
 The live map and place alerts work. The history timeline and SOS button aren't built.
 
-`supabase/schema.sql` has **not been executed against a database** — it was written without a
-Postgres instance available. Typecheck, lint, and build pass, and the push route and service worker
-were exercised locally, but treat the geofence trigger as unverified until you've run it and watched
-an event appear.
+The geofence trigger has been **verified against a live Postgres instance**: silent adoption on first
+observation, no event on crossing, no event from a dip in-and-out inside the dwell window, `arrive`
+after the dwell holds, `leave` on the way back out, and no spurious re-entry while sitting in the
+150–180 m hysteresis band.
+
+Web Push is the one path still unexercised end to end. `/api/push` imports and runs on Workers, but
+no notification has actually been sent — that needs VAPID keys and the Supabase webhook wired up.
 
 [`CLAUDE.md`](CLAUDE.md) holds the working notes for anyone — human or agent — picking this up.
 

@@ -7,9 +7,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Scaffolded on 2026-08-26. The live map and place alerts are built; the history timeline and SOS are
 specified below but not built.
 
-The SQL in `supabase/schema.sql` has **never been executed against a database** — it was written
-without a Postgres instance to hand. Typecheck, lint, and build pass, but treat the geofence trigger
-as unverified until someone runs it and watches an event appear.
+Deployed at https://find-my-family.happily.workers.dev against a live Supabase project.
+
+The geofence trigger in `supabase/schema.sql` has been **verified against the real database**:
+silent adoption, no event on bare crossing, no event from an in-and-out dip inside the dwell window,
+`arrive` after the dwell, `leave` on exit, and no re-entry while parked in the hysteresis band. Web
+Push is the remaining unexercised path — the route runs on Workers but nothing has actually sent.
 
 ## What this is
 
@@ -179,11 +182,22 @@ load on workerd locally; the actual `sendNotification` path has not been exercis
 
     npm run cf:build     # next build, then bundle the worker
     npm run cf:preview   # real workerd locally, no Cloudflare account needed
-    npm run cf:deploy
+    npm run cf:deploy    # builds, then deploys
 
-`NEXT_PUBLIC_*` is inlined at build time, so those must be in the env file *before* `cf:build`;
-setting them as Worker vars later does nothing. Server secrets go through `wrangler secret put` and
-must never land in `wrangler.jsonc`, which is committed.
+Two traps, both of which have already cost a cycle here:
+
+1. **`opennextjs-cloudflare deploy` does not build.** It fails with "Could not find compiled Open
+   Next config" if `.open-next` is absent. `cf:deploy` therefore chains build && deploy; don't
+   un-chain it.
+2. **A changed `NEXT_PUBLIC_*` does not invalidate the Turbopack cache.** Delete `.next` or the old
+   value keeps shipping — the build reuses the cached chunk and Wrangler then says "no updated asset
+   files to upload", which is accurate and looks like a successful deploy:
+
+       rm -rf .next .open-next && npm run cf:deploy
+
+Anything `NEXT_PUBLIC_*` is compiled into public client JS, so only publishable values belong there.
+Gitignoring `.env` protects the file, not the value — the prefix decides what gets published. Server
+secrets go through `wrangler secret put` and must never land in `wrangler.jsonc`, which is committed.
 
 This repo has a local `.env` (not `.env.local`) holding the real Supabase values — `next dev` and
 `wrangler dev` both load it. It is gitignored and has never been committed; keep it that way.
