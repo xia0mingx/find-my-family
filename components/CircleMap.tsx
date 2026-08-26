@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import type { MemberWithPosition } from "@/lib/types";
+import type { LatLng, MemberWithPosition, Place } from "@/lib/types";
 
 /**
  * Client-side boundary for the map. Leaflet cannot be server-rendered, and
@@ -14,7 +14,11 @@ const MapCanvas = dynamic(() => import("./MapCanvas"), {
 
 export default function CircleMap(props: {
   members: MemberWithPosition[];
+  places: Place[];
   focusedMemberId: string | null;
+  picking: boolean;
+  pendingPoint: LatLng | null;
+  onPickPoint: (point: LatLng) => void;
 }) {
   return <MapCanvas {...props} />;
 }

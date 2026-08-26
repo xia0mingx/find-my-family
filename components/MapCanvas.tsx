@@ -1,11 +1,20 @@
 "use client";
 
 import { Fragment, useEffect, useMemo } from "react";
-import { Circle, MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
+import {
+  Circle,
+  MapContainer,
+  Marker,
+  Popup,
+  TileLayer,
+  Tooltip,
+  useMap,
+  useMapEvents,
+} from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { formatAgo } from "@/lib/geo";
-import type { MemberWithPosition } from "@/lib/types";
+import type { LatLng, MemberWithPosition, Place } from "@/lib/types";
 
 /**
  * Leaflet touches `window` at import time, so this module must only ever be
@@ -50,12 +59,28 @@ function FitToMembers({ points }: { points: [number, number][] }) {
   return null;
 }
 
+/** Only mounted while the member is choosing where a new place goes. */
+function ClickToPick({ onPick }: { onPick: (point: LatLng) => void }) {
+  useMapEvents({
+    click: (event) => onPick({ lat: event.latlng.lat, lng: event.latlng.lng }),
+  });
+  return null;
+}
+
 export default function MapCanvas({
   members,
+  places,
   focusedMemberId,
+  picking,
+  pendingPoint,
+  onPickPoint,
 }: {
   members: MemberWithPosition[];
+  places: Place[];
   focusedMemberId: string | null;
+  picking: boolean;
+  pendingPoint: LatLng | null;
+  onPickPoint: (point: LatLng) => void;
 }) {
   const located = useMemo(
     () => members.filter((m) => m.position !== null),
@@ -73,7 +98,7 @@ export default function MapCanvas({
     <MapContainer
       center={points[0] ?? FALLBACK_CENTER}
       zoom={points.length ? 14 : 3}
-      className="map-canvas"
+      className={`map-canvas${picking ? " is-picking" : ""}`}
       scrollWheelZoom
     >
       <TileLayer
@@ -83,6 +108,34 @@ export default function MapCanvas({
       />
 
       <FitToMembers points={points} />
+      {picking ? <ClickToPick onPick={onPickPoint} /> : null}
+
+      {/* Geofences, drawn under the member pins. */}
+      {places.map((place) => (
+        <Circle
+          key={place.id}
+          center={[place.lat, place.lng]}
+          radius={place.radius_m}
+          pathOptions={{
+            color: "#475569",
+            weight: 1,
+            dashArray: "4 4",
+            fillOpacity: 0.06,
+          }}
+        >
+          <Tooltip direction="top" permanent className="place-label">
+            {place.name}
+          </Tooltip>
+        </Circle>
+      ))}
+
+      {pendingPoint ? (
+        <Circle
+          center={[pendingPoint.lat, pendingPoint.lng]}
+          radius={30}
+          pathOptions={{ color: "var(--accent)", weight: 2, fillOpacity: 0.25 }}
+        />
+      ) : null}
 
       {located.map((member) => {
         const position = member.position!;

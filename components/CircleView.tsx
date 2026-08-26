@@ -3,12 +3,20 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import CircleMap from "@/components/CircleMap";
+import EventFeed from "@/components/EventFeed";
 import JoinForm from "@/components/JoinForm";
 import MemberList from "@/components/MemberList";
+import PlacesPanel from "@/components/PlacesPanel";
 import { useCircle } from "@/hooks/useCircle";
+import { useEvents } from "@/hooks/useEvents";
 import { useLocationReporter } from "@/hooks/useLocationReporter";
+import { usePlaces } from "@/hooks/usePlaces";
+import { usePushSubscription } from "@/hooks/usePushSubscription";
 import { clearIdentity, colorForName, loadIdentity, saveIdentity } from "@/lib/identity";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import type { CircleEvent, LatLng } from "@/lib/types";
+
+type Tab = "family" | "places" | "activity";
 
 export default function CircleView({ circleId }: { circleId: string }) {
   const [circleName, setCircleName] = useState<string | null>(null);
@@ -17,12 +25,34 @@ export default function CircleView({ circleId }: { circleId: string }) {
   const [identityChecked, setIdentityChecked] = useState(false);
   const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [tab, setTab] = useState<Tab>("family");
+
+  // Place-picking state: `picking` puts the map in click-to-choose mode.
+  const [picking, setPicking] = useState(false);
+  const [pendingPoint, setPendingPoint] = useState<LatLng | null>(null);
+  const [unreadEvents, setUnreadEvents] = useState(0);
 
   const { members, error: circleError, reload } = useCircle(circleId);
+  const { places, addPlace, removePlace } = usePlaces(circleId);
   const me = members.find((m) => m.id === meId) ?? null;
   const paused = me?.sharing_paused ?? false;
 
   const reporter = useLocationReporter({ circleId, memberId: meId, paused });
+  const push = usePushSubscription({ circleId, memberId: meId });
+
+  /**
+   * Live events double as the in-tab badge. Push covers the closed-tab case;
+   * this covers the open-tab case without asking for a permission the member
+   * may have declined.
+   */
+  const onNewEvent = useCallback(
+    (event: CircleEvent) => {
+      if (event.member_id === meId) return;
+      setUnreadEvents((n) => n + 1);
+    },
+    [meId],
+  );
+  const { events } = useEvents(circleId, onNewEvent);
 
   // Resolve the circle itself, and the stored identity for it.
   useEffect(() => {
@@ -99,6 +129,11 @@ export default function CircleView({ circleId }: { circleId: string }) {
     } catch {
       setCopied(false);
     }
+  }, []);
+
+  const selectTab = useCallback((next: Tab) => {
+    setTab(next);
+    if (next === "activity") setUnreadEvents(0);
   }, []);
 
   if (!isSupabaseConfigured) {
@@ -179,19 +214,84 @@ export default function CircleView({ circleId }: { circleId: string }) {
             : "Everyone in this circle can see where you are."}
         </p>
 
-        <h2>Family</h2>
-        <MemberList
-          members={members}
-          meId={meId}
-          focusedMemberId={focusedMemberId}
-          onFocus={setFocusedMemberId}
-        />
+        <nav className="tabs" aria-label="Circle sections">
+          {(
+            [
+              ["family", "Family"],
+              ["places", "Places"],
+              ["activity", "Activity"],
+            ] as [Tab, string][]
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={`tab${tab === key ? " is-active" : ""}`}
+              aria-current={tab === key}
+              onClick={() => selectTab(key)}
+            >
+              {label}
+              {key === "activity" && unreadEvents > 0 ? (
+                <span className="badge">{unreadEvents}</span>
+              ) : null}
+            </button>
+          ))}
+        </nav>
+
+        {tab === "family" ? (
+          <MemberList
+            members={members}
+            meId={meId}
+            focusedMemberId={focusedMemberId}
+            onFocus={setFocusedMemberId}
+          />
+        ) : null}
+
+        {tab === "places" ? (
+          <PlacesPanel
+            places={places}
+            pendingPoint={pendingPoint}
+            currentPoint={reporter.lastPoint}
+            onPickOnMap={() => {
+              setPicking(true);
+              setPendingPoint(null);
+            }}
+            onCancelPick={() => {
+              setPicking(false);
+              setPendingPoint(null);
+            }}
+            onAdd={addPlace}
+            onRemove={removePlace}
+          />
+        ) : null}
+
+        {tab === "activity" ? (
+          <EventFeed
+            events={events}
+            pushState={push.state}
+            pushError={push.error}
+            onEnablePush={() => void push.enable()}
+            onDisablePush={() => void push.disable()}
+          />
+        ) : null}
 
         {circleError ? <p className="error small">{circleError}</p> : null}
       </aside>
 
       <div className="map-area">
-        <CircleMap members={members} focusedMemberId={focusedMemberId} />
+        {picking ? (
+          <p className="map-hint">Tap the map to place it.</p>
+        ) : null}
+        <CircleMap
+          members={members}
+          places={places}
+          focusedMemberId={focusedMemberId}
+          picking={picking}
+          pendingPoint={pendingPoint}
+          onPickPoint={(point) => {
+            setPendingPoint(point);
+            setPicking(false);
+          }}
+        />
       </div>
     </main>
   );

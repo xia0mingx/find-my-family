@@ -310,3 +310,167 @@ button {
 .leaflet-container {
   font: inherit;
 }
+
+/* ---- tabs ---- */
+
+.tabs {
+  display: flex;
+  gap: 0.15rem;
+  margin: 1.25rem 0 0.85rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.tab {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 0.45rem 0.55rem;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.tab.is-active {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+  font-weight: 550;
+}
+
+.badge {
+  background: var(--accent);
+  color: #fff;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  min-width: 1.15rem;
+  padding: 0.05rem 0.3rem;
+  text-align: center;
+}
+
+/* ---- shared list scaffolding ---- */
+
+.plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3rem;
+}
+
+.stack-lg {
+  display: grid;
+  gap: 1rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.field-label {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.field-label strong {
+  color: var(--ink);
+}
+
+input[type="range"] {
+  padding: 0;
+  border: none;
+  accent-color: var(--accent);
+}
+
+/* ---- places ---- */
+
+.place-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.link.danger {
+  color: var(--danger);
+}
+
+.place-label {
+  background: rgb(255 255 255 / 88%);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  font-size: 0.72rem;
+  color: #334155;
+  padding: 0.05rem 0.3rem;
+}
+
+/* Leaflet draws tooltip arrows; a label does not need one. */
+.place-label::before {
+  display: none;
+}
+
+/* ---- activity feed ---- */
+
+.push-box {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.push-box p {
+  margin: 0;
+}
+
+.event-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.35rem 0.1rem;
+}
+
+.event-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-top: 0.45rem;
+  flex: none;
+}
+
+/* A departure reads as an outline, an arrival as a filled dot. */
+.event-dot.leave {
+  background: none !important;
+  box-shadow: inset 0 0 0 2px var(--muted);
+}
+
+.event-verb {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* ---- map picking mode ---- */
+
+.map-canvas.is-picking {
+  cursor: crosshair;
+}
+
+.map-hint {
+  position: absolute;
+  z-index: 500;
+  top: 0.75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  background: var(--ink);
+  color: #fff;
+  font-size: 0.82rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  pointer-events: none;
+}

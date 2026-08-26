@@ -4,8 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Scaffolded on 2026-08-26 with the live-map slice working end to end. Place alerts, the history
-timeline, and SOS are specified below but not built.
+Scaffolded on 2026-08-26. The live map and place alerts are built; the history timeline and SOS are
+specified below but not built.
+
+The SQL in `supabase/schema.sql` has **never been executed against a database** — it was written
+without a Postgres instance to hand. Typecheck, lint, and build pass, but treat the geofence trigger
+as unverified until someone runs it and watches an event appear.
 
 ## What this is
 
@@ -63,20 +67,59 @@ Three moving parts. Two are built:
    Realtime. The first fetch runs from inside the `.subscribe()` callback, not the effect body, so
    no change can land in the gap between fetching and subscribing. Reads `positions` only, never
    the history table.
-3. **Geofence evaluator** — **not built.** When it is: compare each incoming position against the
-   circle's places and emit arrive/leave on a **transition**, not on every position inside the
-   radius. That needs previous-state per member per place, so it is stateful, and the debouncing
-   (radius hysteresis, a minimum dwell time) is what separates a usable feature from alert spam.
+3. **Geofence evaluator** — a Postgres trigger, `positions_geofence`, firing on every write to
+   `positions`. It lives in the database on purpose: a client-side evaluator only sees its own
+   browser, so it drops transitions whenever a tab closes mid-crossing, and every member would
+   re-derive the same state independently. Do not move this into React.
+
+   Three mechanisms keep it from spamming, and all three are load-bearing:
+   - **Hysteresis** — enter at the radius, leave only past `radius * 1.2`, so a member parked on the
+     boundary cannot flap.
+   - **Dwell** — the new side must hold 30s before an event is emitted, which filters out GPS
+     excursions and driving straight past a place.
+   - **`inside` vs `announced`** in `member_place_state` — the side last *observed* versus the side
+     the circle was last *told about*. Without the split, a member who dips into a fence and leaves
+     before the dwell elapses emits a bare "left Home" with no arrival before it.
+
+   First observation of a member against a place adopts their current side silently, so adding
+   "Home" while sitting at home does not announce a fictional arrival.
 
 Schema lives in `supabase/schema.sql` — run it in the SQL editor by hand; there is no migration
-tooling. `circles`, `members`, `positions` (one row per member), `position_history` (append-only,
-pruned at 7 days). `places` and `events` come with the alerts slice.
+tooling. Every statement is idempotent, so re-running it to pick up a later slice is safe.
+Tables: `circles`, `members`, `positions` (one row per member), `position_history` (append-only,
+pruned at 7 days), `places`, `events`, `member_place_state`, `push_subscriptions`.
 
 Keep `positions` and `position_history` separate. The map's hot path must not get slower as history
 accumulates.
 
 Identity is a `members` row id in `localStorage`, keyed per circle (`lib/identity.ts`) — the same
 browser in two circles is two members.
+
+### Alert delivery
+
+Two channels, and the split is deliberate:
+
+- **In-app feed** (`hooks/useEvents.ts`, the Activity tab) — always works, needs no permission, and
+  is the channel to trust. `onNew` fires only for events arriving after the first load, so opening
+  the app never replays the backlog as notifications.
+- **Web Push** (`hooks/usePushSubscription.ts` + `app/api/push/route.ts` + `public/sw.js`) — the
+  enhancement. It has many ways to be unavailable (no VAPID keys, no PushManager, iOS without a
+  home-screen install, permission declined) and each degrades to its own message rather than a
+  generic failure.
+
+`/api/push` is called by a **Supabase database webhook on INSERT into `events`**, never by the
+browser. That is the entire point: a client-triggered send could only fire while some tab was open,
+which is exactly when the in-app feed already works. Going through the database is what reaches a
+member whose tab is closed. The route runs on `runtime = "nodejs"` (web-push needs node crypto),
+refuses to send while `PUSH_WEBHOOK_SECRET` is unset, skips the member who triggered the event, and
+prunes subscriptions that return 404/410.
+
+### The heartbeat
+
+`useLocationReporter` re-writes the last known point every 20s even when stationary. This is not
+cosmetic: the dwell check only advances on a position write, so without it a member who arrives
+somewhere and then sits still would never produce the second write needed to confirm the arrival.
+The heartbeat deliberately skips `position_history`, which would otherwise fill with duplicates.
 
 ## Access model — read this before touching auth or RLS
 
@@ -111,8 +154,7 @@ that is a policy change, not a rewrite.
 ## v1 scope
 
 - [x] Live circle map
-- [ ] Place alerts for named places (Home/School/Work) — needs `places`, `events`, the transition
-      evaluator, and Web Push with an in-app feed fallback
+- [x] Place alerts for named places (Home/School/Work)
 - [ ] 7-day location history timeline — `position_history` and the prune function already exist; the
       UI does not
 - [ ] SOS / check-in button broadcasting a position snapshot
@@ -124,10 +166,24 @@ that is a policy change, not a rewrite.
 3. Copy `.env.local.example` to `.env.local` and fill in the URL and anon key. Both pages render a
    setup message instead of crashing when these are missing.
 4. Enable `pg_cron` and schedule `prune_position_history()` (the statement is commented in the
-   schema) — without it, history is never actually deleted and the 7-day promise is false.
+   schema) — without it, nothing is ever actually deleted and the 7-day promise is false.
 
 Geolocation needs a secure context: `localhost` works, but testing from another device on the LAN
 over plain HTTP will not prompt for permission.
+
+### Optional: Web Push
+
+Skip all of this and the Activity feed still works.
+
+1. `npm run vapid` and paste the four lines into `.env.local`.
+2. Set `PUSH_WEBHOOK_SECRET` to any long random string.
+3. The app must be reachable from Supabase — a deployed URL, or a tunnel for local testing.
+   `localhost` will not work, since the webhook is an outbound call *from* Supabase.
+4. In Supabase: Database → Webhooks → create a webhook on `public.events`, event `INSERT`, type HTTP
+   POST to `https://YOUR-HOST/api/push`, with header `x-webhook-secret` set to the same value.
+
+Testing on iPhone additionally requires adding the site to the home screen — Safari only grants push
+to installed sites, which the UI says explicitly rather than reporting "unsupported".
 
 <!-- BEGIN:nextjs-agent-rules -->
 
