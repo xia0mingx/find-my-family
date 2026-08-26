@@ -216,6 +216,13 @@ That's a deliberate trade for a demo. The upgrade path is invite code + Supabase
 after which every `USING (true)` becomes a membership check against `auth.uid()`. The schema and
 queries are shaped so that's a policy change rather than a rewrite.
 
+One thing inside that model was worse than the rest and is fixed: a push subscription carried its own
+`circle_id`, and pointing it at someone else's circle used to deliver that circle's alerts to your
+phone — with no tab open, indefinitely, and with nothing to see in the victim's app. `/api/push` now
+resolves recipients through `members`, and `(member_id, circle_id)` is a composite foreign key so the
+pair cannot disagree. The rest of the table is still as open as everything else: with the anon key you
+can read any subscription's endpoint and keys, or delete a row and quietly turn someone's alerts off.
+
 ### Privacy choices
 
 - **7-day retention.** Location history is hard-deleted after a week, by the scheduled pruner.

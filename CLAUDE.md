@@ -117,6 +117,15 @@ member whose tab is closed. The route runs on `runtime = "nodejs"` (web-push nee
 refuses to send while `PUSH_WEBHOOK_SECRET` is unset, skips the member who triggered the event, and
 prunes subscriptions that return 404/410.
 
+Recipients are resolved through `members` — a subscription's own `circle_id` is never trusted, and
+`push_subscriptions(member_id, circle_id)` is a composite foreign key into `members(id, circle_id)`
+so the two columns cannot disagree. The row is written from the browser under the anon key, so a
+mismatch used to be enough to receive another circle's alerts, invisibly and with no tab open. This
+one is worth keeping past the auth upgrade: a membership policy closes the hole, the composite key is
+what keeps the row internally consistent whoever wrote it. What is *not* fixed, because `USING
+(true)` still applies to the table: anyone with the anon key can read every subscription's endpoint
+and keys, or delete a row and silently turn a member's alerts off.
+
 ### The heartbeat
 
 `useLocationReporter` re-writes the last known point every 20s even when stationary. This is not
