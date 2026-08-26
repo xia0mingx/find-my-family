@@ -42,6 +42,34 @@ create table if not exists members (
 );
 create index if not exists members_circle_idx on members(circle_id);
 
+-- `color` is rendered in every member's browser, so constrain it to a hex
+-- literal at the source. The client also builds pins via DOM APIs rather than
+-- HTML strings — this is defence in depth, and it survives the auth upgrade.
+do $do$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'members_color_is_hex' and conrelid = 'members'::regclass
+  ) then
+    alter table members add constraint members_color_is_hex
+      check (color ~ '^#[0-9a-fA-F]{6}$');
+  end if;
+end $do$;
+
+-- Target for the composite FK on push_subscriptions below: lets a referencing
+-- row assert "this member belongs to this circle", not just "this member
+-- exists". Redundant as a uniqueness rule (id alone is the PK) but required
+-- for the pair to be referenceable.
+do $do$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'members_id_circle_key' and conrelid = 'members'::regclass
+  ) then
+    alter table members add constraint members_id_circle_key unique (id, circle_id);
+  end if;
+end $do$;
+
 -- Current position: exactly one row per member, updated in place.
 -- Kept separate from history so the map's hot path does not slow down as
 -- history grows.
@@ -54,6 +82,25 @@ create table if not exists positions (
   updated_at  timestamptz not null default now()
 );
 create index if not exists positions_circle_idx on positions(circle_id);
+
+-- `updated_at` is stamped server-side on every write. The client must not
+-- supply it: freshness ("last seen 2 min ago") would then depend on the
+-- reporting device's clock — a phone running fast renders as "just now"
+-- forever, and a retried write could move the timestamp backwards.
+create or replace function fmf_touch_updated_at()
+returns trigger
+language plpgsql
+as $fn$
+begin
+  NEW.updated_at := now();
+  return NEW;
+end;
+$fn$;
+
+drop trigger if exists positions_touch_updated_at on positions;
+create trigger positions_touch_updated_at
+  before insert or update on positions
+  for each row execute function fmf_touch_updated_at();
 
 -- Append-only trail, pruned to 7 days.
 create table if not exists position_history (
@@ -166,9 +213,15 @@ begin
       -- Otherwise adding a "Home" place while sitting at home would announce an
       -- arrival that never happened.
       inside_now := distance_m <= place.radius_m;
+      -- Two overlapping position writes for one member (two tabs, or the
+      -- heartbeat racing a watch write) can both reach this branch; without
+      -- conflict handling the loser's unique violation would fail the whole
+      -- position upsert. Whichever writer won has already adopted the current
+      -- side silently, which is exactly the intent — so do nothing.
       insert into member_place_state
         (member_id, place_id, circle_id, inside, announced)
-      values (NEW.member_id, place.id, NEW.circle_id, inside_now, inside_now);
+      values (NEW.member_id, place.id, NEW.circle_id, inside_now, inside_now)
+      on conflict (member_id, place_id) do nothing;
       continue;
     end if;
 
@@ -226,6 +279,26 @@ create table if not exists push_subscriptions (
   created_at timestamptz not null default now()
 );
 create index if not exists push_circle_idx on push_subscriptions(circle_id);
+
+-- Tie member_id and circle_id together. The row is written from the browser,
+-- and the single-column FKs only require that each id exists somewhere — a
+-- forged row could pair its own member with someone else's circle_id and
+-- receive that circle's alerts. The composite FK makes the mismatch
+-- unrepresentable, whoever writes the row. (/api/push also re-checks
+-- membership; this is the schema-side half.)
+do $do$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'push_subscriptions_member_circle_fkey'
+       and conrelid = 'push_subscriptions'::regclass
+  ) then
+    alter table push_subscriptions
+      add constraint push_subscriptions_member_circle_fkey
+      foreign key (member_id, circle_id)
+      references members(id, circle_id) on delete cascade;
+  end if;
+end $do$;
 
 -- ===========================================================================
 -- Retention: 7 days, hard delete.

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo } from "react";
+import { Fragment, useEffect, useMemo, useRef } from "react";
 import {
   Circle,
   MapContainer,
@@ -27,30 +27,57 @@ const FALLBACK_CENTER: [number, number] = [51.5074, -0.1278];
  * A div-based pin, which sidesteps Leaflet's default marker images (whose URLs
  * break under bundlers) and lets each member keep their own colour.
  */
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
 function pinFor(member: MemberWithPosition): L.DivIcon {
   const initial = member.name.trim().charAt(0).toUpperCase() || "?";
-  const dimmed = member.sharing_paused ? "opacity:0.45;" : "";
+  // Built as an Element, which Leaflet appends directly — a string here goes
+  // through innerHTML, and `color`/`name` are member-writable table values.
+  const pin = document.createElement("div");
+  pin.className = "member-pin";
+  pin.style.background = HEX_COLOR.test(member.color) ? member.color : "#2563eb";
+  if (member.sharing_paused) pin.style.opacity = "0.45";
+  pin.textContent = initial;
   return L.divIcon({
     className: "member-pin-wrapper",
-    html: `<div class="member-pin" style="background:${member.color};${dimmed}">${initial}</div>`,
+    html: pin,
     iconSize: [32, 32],
     iconAnchor: [16, 16],
     popupAnchor: [0, -18],
   });
 }
 
-/** Keeps every located member in view, without fighting manual panning. */
+/**
+ * Keeps every located member in view — until the viewer takes over. Once the
+ * member pans or zooms by hand, auto-fitting stops for good, so watching one
+ * person is never interrupted by someone else in the circle moving.
+ */
 function FitToMembers({ points }: { points: [number, number][] }) {
   const map = useMap();
+  const userMoved = useRef(false);
+  const fitting = useRef(false);
   const signature = points.map(([a, b]) => `${a.toFixed(4)},${b.toFixed(4)}`).join("|");
 
+  useMapEvents({
+    dragstart: () => {
+      userMoved.current = true;
+    },
+    zoomstart: () => {
+      // fitBounds/setView raise zoomstart too (synchronously, inside the
+      // call); only a zoom we did not initiate counts as the user's.
+      if (!fitting.current) userMoved.current = true;
+    },
+  });
+
   useEffect(() => {
-    if (points.length === 0) return;
+    if (points.length === 0 || userMoved.current) return;
+    fitting.current = true;
     if (points.length === 1) {
       map.setView(points[0], Math.max(map.getZoom(), 14));
-      return;
+    } else {
+      map.fitBounds(L.latLngBounds(points), { padding: [48, 48], maxZoom: 16 });
     }
-    map.fitBounds(L.latLngBounds(points), { padding: [48, 48], maxZoom: 16 });
+    fitting.current = false;
     // Refit only when the set of rounded positions actually changes, so a
     // stream of small GPS jitters does not yank the viewport continuously.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -133,7 +160,9 @@ export default function MapCanvas({
         <Circle
           center={[pendingPoint.lat, pendingPoint.lng]}
           radius={30}
-          pathOptions={{ color: "var(--accent)", weight: 2, fillOpacity: 0.25 }}
+          // Literal rather than var(--accent): Leaflet writes this into the
+          // SVG `stroke` attribute, where CSS var() is never substituted.
+          pathOptions={{ color: "#2563eb", weight: 2, fillOpacity: 0.25 }}
         />
       ) : null}
 

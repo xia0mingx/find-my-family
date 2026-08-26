@@ -64,6 +64,10 @@ export function useEvents(
   }, [circleId]);
 
   useEffect(() => {
+    // `events.id` is a global bigserial, so a baseline carried over from a
+    // previous circle would replay (or suppress) the new circle's backlog.
+    highestSeen.current = null;
+
     const channel = supabase
       .channel(`events:${circleId}`)
       .on(

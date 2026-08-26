@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import type { Member, MemberWithPosition, Position } from "@/lib/types";
 
@@ -14,6 +14,11 @@ export function useCircle(circleId: string) {
   const [members, setMembers] = useState<MemberWithPosition[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Mirror of the loaded member ids, so the realtime handler can check
+  // membership without reading state inside a setMembers updater — updaters
+  // must stay pure, and StrictMode double-invokes them.
+  const knownIds = useRef<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     const [memberRes, positionRes] = await Promise.all([
@@ -32,11 +37,11 @@ export function useCircle(circleId: string) {
       byMember.set(p.member_id, p);
     }
 
-    setMembers(
-      ((memberRes.data ?? []) as Member[])
-        .map((m) => ({ ...m, position: byMember.get(m.id) ?? null }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    );
+    const list = ((memberRes.data ?? []) as Member[])
+      .map((m) => ({ ...m, position: byMember.get(m.id) ?? null }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    knownIds.current = new Set(list.map((m) => m.id));
+    setMembers(list);
     setError(null);
     setLoading(false);
   }, [circleId]);
@@ -61,15 +66,17 @@ export function useCircle(circleId: string) {
           if (!incoming?.member_id) return;
           const position = incoming as Position;
 
-          setMembers((prev) => {
-            if (!prev.some((m) => m.id === position.member_id)) {
-              void load();
-              return prev;
-            }
-            return prev.map((m) =>
+          // A position for a member we have not loaded yet means someone new
+          // joined and started reporting — reload for their row.
+          if (!knownIds.current.has(position.member_id)) {
+            void load();
+            return;
+          }
+          setMembers((prev) =>
+            prev.map((m) =>
               m.id === position.member_id ? { ...m, position } : m,
-            );
-          });
+            ),
+          );
         },
       )
       .on(

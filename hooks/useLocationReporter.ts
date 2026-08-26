@@ -58,6 +58,10 @@ export function useLocationReporter(opts: {
   // Throttle state lives in refs so it survives re-renders without
   // re-subscribing the watch.
   const lastWritten = useRef<{ at: number; lat: number; lng: number } | null>(null);
+  // Failures throttle too: `lastWritten` only advances on success, so without
+  // this a failing backend (offline, paused project, bad key) would be retried
+  // on every geolocation callback — roughly once a second.
+  const lastFailedAt = useRef<number | null>(null);
   const latest = useRef<{ point: LatLng; accuracy: number | null } | null>(null);
   const inFlight = useRef(false);
 
@@ -84,17 +88,20 @@ export function useLocationReporter(opts: {
       };
 
       try {
-        const current = await supabase
-          .from("positions")
-          .upsert({ ...row, updated_at: new Date(at).toISOString() });
+        // No client timestamp: `updated_at` is stamped server-side (see the
+        // touch trigger in schema.sql), so "last seen" never depends on the
+        // reporting device's clock.
+        const current = await supabase.from("positions").upsert(row);
         if (current.error) throw new Error(current.error.message);
 
         // History is best-effort: a failure here must not stop the live map.
         if (opts_.history) await supabase.from("position_history").insert(row);
 
         lastWritten.current = { at, ...point };
+        lastFailedAt.current = null;
         setLastWriteAt(at);
       } catch (err) {
+        lastFailedAt.current = Date.now();
         setFailure({
           kind: "error",
           message:
@@ -120,6 +127,11 @@ export function useLocationReporter(opts: {
         setFailure(null);
 
         const now = Date.now();
+        // After a failed write, retry at the normal write cadence instead of
+        // on every callback.
+        const failedAt = lastFailedAt.current;
+        if (failedAt !== null && now - failedAt < MIN_WRITE_INTERVAL_MS) return;
+
         const prev = lastWritten.current;
         if (prev) {
           const stale = now - prev.at >= MIN_WRITE_INTERVAL_MS;

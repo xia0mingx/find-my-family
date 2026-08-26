@@ -154,24 +154,31 @@ export function usePushSubscription(opts: {
   }, [circleId, memberId]);
 
   const disable = useCallback(async () => {
+    const previous = state;
     setState("working");
     setError(null);
     try {
       const registration = await navigator.serviceWorker.getRegistration("/sw.js");
       const subscription = await registration?.pushManager.getSubscription();
       if (subscription) {
+        // Browser first, row second. If the row outlives the browser
+        // subscription, /api/push prunes it on the next 404/410; the other
+        // order can leave a live subscription the server no longer knows
+        // about, with the UI still claiming alerts are on.
+        await subscription.unsubscribe();
         await supabase
           .from("push_subscriptions")
           .delete()
           .eq("endpoint", subscription.endpoint);
-        await subscription.unsubscribe();
       }
       setState("off");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not turn alerts off.");
-      setState("on");
+      // Restore whatever state we were entered from — hardcoding "on" would
+      // claim alerts are enabled even when they never were.
+      setState(previous);
     }
-  }, []);
+  }, [state]);
 
   return { state, error, enable, disable };
 }
