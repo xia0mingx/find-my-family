@@ -81,6 +81,17 @@ npm run dev      # http://localhost:3000
 Create a circle, then open its link in a second browser window and join under another name. Both
 pins appear on the map.
 
+Or seed a populated circle to look at instead:
+
+```bash
+npm run seed              # prints the circle URL
+npm run seed -- --reset   # remove previous demo circles first
+```
+
+`--reset` only deletes circles named exactly `Tan Family (demo)`, so it cannot touch real data.
+Note that opening a circle link asks for your name before showing the map — that's the join gate, and
+it means viewing the demo adds you as a member.
+
 Geolocation needs a secure context. `localhost` counts; another device on your LAN over plain HTTP
 does not, and won't even prompt for permission.
 
@@ -93,6 +104,7 @@ does not, and won't even prompt for permission.
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run vapid` | Generate a VAPID keypair for Web Push |
+| `npm run seed` | Seed a demo circle (five members in Singapore, three places, trails, past alerts) |
 
 ### Optional: Web Push
 
