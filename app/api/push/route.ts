@@ -79,9 +79,10 @@ export async function POST(request: Request) {
     auth: { persistSession: false },
   });
 
-  const [memberRes, placeRes, subsRes] = await Promise.all([
+  const [memberRes, placeRes, circleMembersRes, subsRes] = await Promise.all([
     db.from("members").select("name").eq("id", record.member_id).maybeSingle(),
     db.from("places").select("name").eq("id", record.place_id).maybeSingle(),
+    db.from("members").select("id").eq("circle_id", record.circle_id),
     db
       .from("push_subscriptions")
       .select("endpoint, member_id, p256dh, auth")
@@ -92,8 +93,17 @@ export async function POST(request: Request) {
   const where = placeRes.data?.name ?? "a place";
   const subscriptions = (subsRes.data ?? []) as SubscriptionRow[];
 
-  // Don't notify the person who triggered it — they know where they are.
-  const recipients = subscriptions.filter((s) => s.member_id !== record.member_id);
+  // Recipients are resolved through actual circle membership, not the
+  // subscription row's own circle_id: that column is browser-written under
+  // the anon key, so a forged row could point a stranger's subscription at
+  // this circle. Also don't notify the person who triggered the event — they
+  // know where they are.
+  const circleMemberIds = new Set(
+    ((circleMembersRes.data ?? []) as { id: string }[]).map((m) => m.id),
+  );
+  const recipients = subscriptions.filter(
+    (s) => s.member_id !== record.member_id && circleMemberIds.has(s.member_id),
+  );
   if (recipients.length === 0) {
     return Response.json({ sent: 0, skipped: subscriptions.length });
   }

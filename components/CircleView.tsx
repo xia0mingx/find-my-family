@@ -35,7 +35,10 @@ export default function CircleView({ circleId }: { circleId: string }) {
   const { members, error: circleError, reload } = useCircle(circleId);
   const { places, addPlace, removePlace } = usePlaces(circleId);
   const me = members.find((m) => m.id === meId) ?? null;
-  const paused = me?.sharing_paused ?? false;
+  // Unknown membership state must not report: while members are still loading
+  // (or if our row was deleted), defaulting to false would start the reporter
+  // and write a position that a paused member explicitly chose not to share.
+  const paused = me ? me.sharing_paused : true;
 
   const reporter = useLocationReporter({ circleId, memberId: meId, paused });
   const push = usePushSubscription({ circleId, memberId: meId });
