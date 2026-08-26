@@ -37,6 +37,11 @@ type EventRecord = {
   kind: EventKind;
 };
 
+type MemberRow = {
+  id: string;
+  name: string;
+};
+
 type SubscriptionRow = {
   endpoint: string;
   member_id: string;
@@ -79,8 +84,10 @@ export async function POST(request: Request) {
     auth: { persistSession: false },
   });
 
-  const [memberRes, placeRes, subsRes] = await Promise.all([
-    db.from("members").select("name").eq("id", record.member_id).maybeSingle(),
+  const [membersRes, placeRes, subsRes] = await Promise.all([
+    // The whole circle, not just the member who triggered it: the id set is
+    // what recipients get checked against below.
+    db.from("members").select("id, name").eq("circle_id", record.circle_id),
     db.from("places").select("name").eq("id", record.place_id).maybeSingle(),
     db
       .from("push_subscriptions")
@@ -88,12 +95,24 @@ export async function POST(request: Request) {
       .eq("circle_id", record.circle_id),
   ]);
 
-  const who = memberRes.data?.name ?? "Someone";
+  const members = (membersRes.data ?? []) as MemberRow[];
+  const circleMemberIds = new Set(members.map((m) => m.id));
+  const who = members.find((m) => m.id === record.member_id)?.name ?? "Someone";
   const where = placeRes.data?.name ?? "a place";
   const subscriptions = (subsRes.data ?? []) as SubscriptionRow[];
 
-  // Don't notify the person who triggered it — they know where they are.
-  const recipients = subscriptions.filter((s) => s.member_id !== record.member_id);
+  // Membership is resolved through `members` rather than trusted from the
+  // subscription row. A row is written from the browser under the anon key and
+  // carries its own circle_id, so repointing one at somebody else's circle was
+  // enough to start receiving that circle's alerts — member and place names
+  // included, indefinitely, with nothing about it visible in the victim's UI.
+  // The row's circle_id is now only a hint for the index scan;
+  // `members.circle_id` is the answer.
+  //
+  // Don't notify the person who triggered it either — they know where they are.
+  const recipients = subscriptions.filter(
+    (s) => s.member_id !== record.member_id && circleMemberIds.has(s.member_id),
+  );
   if (recipients.length === 0) {
     return Response.json({ sent: 0, skipped: subscriptions.length });
   }

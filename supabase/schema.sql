@@ -227,6 +227,59 @@ create table if not exists push_subscriptions (
 );
 create index if not exists push_circle_idx on push_subscriptions(circle_id);
 
+-- (member_id, circle_id) has to name a real pairing, not two independently
+-- valid ids. The single-column FK above only asks that members(id) exist, so
+-- without the composite key below a row could carry a member from one circle
+-- and the circle_id of another. /api/push selects subscriptions by circle_id,
+-- so that row would fan a whole circle's alerts out to a stranger's browser.
+-- The row is written from the client under the anon key, so its circle_id is
+-- attacker-controlled; this is what makes the mismatch unrepresentable.
+--
+-- members.id is already the primary key, so the unique constraint restricts
+-- nothing about members: it exists purely so the pair can be referenced.
+--
+-- Keep this after auth lands. A policy asking "is the caller a member of
+-- circle_id" closes the current hole, but the composite key is what keeps the
+-- row internally consistent regardless of who wrote it.
+do $do$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'members'::regclass
+       and conname  = 'members_id_circle_key'
+  ) then
+    alter table members
+      add constraint members_id_circle_key unique (id, circle_id);
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'push_subscriptions'::regclass
+       and conname  = 'push_subscriptions_member_circle_fkey'
+  ) then
+    -- A database that predates this constraint may already hold mismatched
+    -- rows, which are exactly what it forbids. Drop them rather than fail the
+    -- re-run: a dropped subscription re-registers the next time its owner
+    -- opens the app, and a mismatched one was never theirs to keep.
+    delete from push_subscriptions p
+     where not exists (
+       select 1 from members m
+        where m.id = p.member_id
+          and m.circle_id = p.circle_id
+     );
+
+    alter table push_subscriptions
+      add constraint push_subscriptions_member_circle_fkey
+      foreign key (member_id, circle_id) references members(id, circle_id)
+      on update cascade on delete cascade;
+
+    -- Now redundant, and leaving two FKs to the same table would make a
+    -- PostgREST embed of members from push_subscriptions ambiguous.
+    alter table push_subscriptions
+      drop constraint if exists push_subscriptions_member_id_fkey;
+  end if;
+end $do$;
+
 -- ===========================================================================
 -- Retention: 7 days, hard delete.
 -- ===========================================================================
